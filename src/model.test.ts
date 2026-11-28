@@ -279,6 +279,156 @@ test("質問を上げている worker: dispatch: のハンドルを worker に�
   assert.equal(hintOf(buildSnapshot(sources(true), NOW)), "unread");
 });
 
+/** 1 つの worker（セッション worker）が担当する dispatch と、その worker に関わるメッセージ。 */
+function workerSources(
+  dispatches: { id: string; outcome?: string }[],
+  messages: {
+    id: string;
+    type: string;
+    from: string;
+    to: string;
+    ago: number;
+    thread_id?: string;
+  }[],
+) {
+  return {
+    messages: messages.map(({ from, to, ago, ...m }) => ({
+      ...m,
+      from_handle: from,
+      to_handle: to,
+      subject: m.id,
+      created_at: new Date(NOW - ago).toISOString(),
+    })),
+    workers: dispatches.map((d) => ({
+      dispatchId: d.id,
+      workspace: "wt-worker",
+      outcome: d.outcome,
+      assigneePaneKey: "p-w",
+    })),
+    worktrees: [
+      {
+        worktreeId: "wt-worker",
+        displayName: "builder",
+        createdAt: NOW - 600_000,
+        agents: [
+          {
+            orcaSessionId: "worker",
+            paneKey: "p-w",
+            activity: { status: "done", unread: true },
+          },
+        ],
+      },
+    ],
+    bots: [],
+    items: [],
+  };
+}
+
+const workerHint = (sources: ReturnType<typeof workerSources>) => {
+  const s = buildSnapshot(sources, NOW);
+  return {
+    hint: s.nodes.find((n) => n.id === "worker")?.hint,
+    live: s.inFlight.map((f) => f.id),
+  };
+};
+
+test("質問が自分の ID を thread_id に持っていても（Orca の実際の形）、返事が無ければ「依頼元の返事待ち」", () => {
+  const question = {
+    id: "msg_q",
+    thread_id: "msg_q",
+    type: "question",
+    from: "dispatch:ctx_w",
+    to: "run:run_1",
+    ago: 60_000,
+  };
+  const dispatches = [{ id: "ctx_w", outcome: "in_progress" }];
+  assert.deepEqual(workerHint(workerSources(dispatches, [question])), {
+    hint: "asking",
+    live: ["msg_q", "ctx_w"],
+  });
+  // 別のメッセージが同じ thread_id で返事をしたら閉じる。
+  const answer = {
+    id: "msg_a",
+    thread_id: "msg_q",
+    type: "status",
+    from: "run:run_1",
+    to: "dispatch:ctx_w",
+    ago: 30_000,
+  };
+  assert.deepEqual(workerHint(workerSources(dispatches, [question, answer])), {
+    hint: "unread",
+    live: ["ctx_w"],
+  });
+});
+
+test("終わった worker の質問には「依頼元の返事待ち」を付けない", () => {
+  const question = (dispatch: string) => ({
+    id: "msg_q",
+    thread_id: "msg_q",
+    type: "question",
+    from: `dispatch:${dispatch}`,
+    to: "run:run_1",
+    ago: 60_000,
+  });
+  const finished = workerHint(
+    workerSources([{ id: "ctx_w", outcome: "succeeded" }], [question("ctx_w")]),
+  );
+  assert.equal(finished.hint, "unread");
+  // 同じセッションが新しい dispatch で走っていても、終わった dispatch の質問には付けない。
+  const dispatches = [
+    { id: "ctx_new", outcome: "in_progress" },
+    { id: "ctx_old", outcome: "succeeded" },
+  ];
+  assert.equal(
+    workerHint(workerSources(dispatches, [question("ctx_old")])).hint,
+    "unread",
+  );
+  assert.equal(
+    workerHint(workerSources(dispatches, [question("ctx_new")])).hint,
+    "asking",
+  );
+});
+
+test("同じセッションが担当する別の dispatch 宛ての通知では、質問を閉じない", () => {
+  const dispatches = [
+    { id: "ctx_new", outcome: "in_progress" },
+    { id: "ctx_old", outcome: "succeeded" },
+  ];
+  const question = {
+    id: "msg_q",
+    type: "question",
+    from: "dispatch:ctx_new",
+    to: "run:run_1",
+    ago: 60_000,
+  };
+  const notice = (to: string) => ({
+    id: "msg_n",
+    type: "status",
+    from: "run:run_1",
+    to,
+    ago: 30_000,
+  });
+  // 古い dispatch 宛ての通知は、新しい dispatch の質問の返事ではない。
+  const other = workerHint(
+    workerSources(dispatches, [question, notice("dispatch:ctx_old")]),
+  );
+  assert.equal(other.hint, "asking");
+  assert.ok(other.live.includes("msg_q"));
+  // 質問を出した dispatch 宛てなら、後から来た返事として閉じる。
+  const same = workerHint(
+    workerSources(dispatches, [question, notice("dispatch:ctx_new")]),
+  );
+  assert.equal(same.hint, "unread");
+  assert.ok(!same.live.includes("msg_q"));
+  // どちらの dispatch のメッセージも、図では同じ worker のノードに付く。
+  const s = buildSnapshot(
+    workerSources(dispatches, [question, notice("dispatch:ctx_old")]),
+    NOW,
+  );
+  assert.equal(s.recent.find((f) => f.id === "msg_n")?.to, "worker");
+  assert.equal(s.inFlight.find((f) => f.id === "msg_q")?.from, "worker");
+});
+
 test("返事待ち（waiting）は input、ps に居ないボットの Item もノードにする", () => {
   const s = buildSnapshot(
     {

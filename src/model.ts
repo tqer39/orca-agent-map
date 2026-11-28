@@ -474,6 +474,25 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
     };
   });
 
+  // 返事の照合に使う送り手と受け手は、ノードにまとめる前のハンドルのまま持つ。同じセッションが
+  // 古い dispatch と新しい dispatch を担当していると、どちらのハンドルも同じ worker に
+  // まとまるので、まとめた後で比べると、別の dispatch 宛ての通知を返事と取り違える。
+  const ends = new Map(
+    raw.messages.map((m, i) => [
+      flows[i],
+      { from: sessionKey(m.from_handle), to: sessionKey(m.to_handle) },
+    ]),
+  );
+
+  /** 送り手が走っている worker か。dispatch のハンドルならその dispatch、セッションならその担当を見る。 */
+  const asksAsRunning = (from: string | undefined) =>
+    assignees.some(
+      ({ w, found }) =>
+        w.outcome === "in_progress" &&
+        (from === `dispatch:${w.dispatchId}` ||
+          (!!from && from === sessionKey(found?.agent.orcaSessionId))),
+    );
+
   // 返事がどの依頼に付いたか（thread_id か payload.requestId）。
   const answered = new Set<string>();
   const linked = new Set<string>();
@@ -481,6 +500,8 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
     const requestId = payloadOf(m)?.requestId;
     for (const link of [m.thread_id, requestId]) {
       if (typeof link !== "string" || !link) continue;
+      // Orca は質問を、自分の ID を thread_id にして保存する。自分自身を指すものは返事ではない。
+      if (link === m.id) continue;
       answered.add(link);
       linked.add(m.id);
     }
@@ -490,8 +511,8 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
   const repliedLater = (f: Flow) =>
     flows.some(
       (g) =>
-        g.from === f.to &&
-        g.to === f.from &&
+        ends.get(g)?.from === ends.get(f)?.to &&
+        ends.get(g)?.to === ends.get(f)?.from &&
         g.at >= f.at &&
         g.id !== f.id &&
         !linked.has(g.id),
@@ -504,7 +525,8 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
       !repliedLater(f) &&
       now - f.at < STALE_MS;
     // 質問の返事を待っている worker。答えるのは依頼元なので、NEEDS YOU にはしない。
-    if (f.live && f.type === "question" && workerSessions.has(f.from))
+    // 終わった dispatch の質問は、もう返事を待っていないので印を付けない。
+    if (f.live && f.type === "question" && asksAsRunning(ends.get(f)?.from))
       hints.set(nodeOf(f.from), "asking");
   }
 
