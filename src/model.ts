@@ -40,6 +40,7 @@ export interface Need {
   id: string;
   node: string;
   reason: NeedReason;
+  /** 行の本文。未読で最後の返事がまだ無いときは空（パネルは本文を出さない）。 */
   text: string;
   at: number;
   /** 開く先。ワークスペースが分からないときは無い（行を選べない）。 */
@@ -246,7 +247,8 @@ function agentNeed(
   if (agent.activity?.unread ?? unread) {
     return {
       reason: "unread",
-      text: firstLine(agent.lastAssistantMessage) || "未読の結果があります",
+      // 行の理由（未読）と同じことを言うだけの代わりの文は出さない。無ければ空にする。
+      text: firstLine(agent.lastAssistantMessage),
       at,
     };
   }

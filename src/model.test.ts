@@ -185,6 +185,44 @@ test("返事待ち（waiting）は input、ps に居ないボットの Item も�
   );
 });
 
+test("未読の行: 最後の返事の 1 行目を本文にし、無ければ本文を空にする", () => {
+  const s = buildSnapshot(
+    {
+      messages: [],
+      workers: [],
+      worktrees: [
+        {
+          worktreeId: "w",
+          agents: [
+            {
+              orcaSessionId: "said",
+              displayName: "said",
+              activity: { status: "done", unread: true },
+              lastAssistantMessage: "表を作りました\n詳細…",
+            },
+            {
+              orcaSessionId: "silent",
+              displayName: "silent",
+              activity: { status: "working", unread: true },
+              lastAssistantMessage: null,
+            },
+          ],
+        },
+      ],
+      bots: [],
+      items: [],
+    },
+    NOW,
+  );
+  assert.deepEqual(
+    s.needsYou.map((n) => [n.node, n.reason, n.text]),
+    [
+      ["said", "unread", "表を作りました"],
+      ["silent", "unread", ""],
+    ],
+  );
+});
+
 test("ボットは動いていなくても待機中のノードとして出し、セッションは 1 つにまとめる", () => {
   const s = buildSnapshot(demoSources(NOW), NOW);
   const archivist = s.nodes.find((n) => n.label === "Archivist");
