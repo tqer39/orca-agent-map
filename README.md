@@ -92,7 +92,7 @@ Orca の plugin API には orchestration の inbox や worker 一覧を読むメ
 - inbox のセッション ID は `worktree ps` の `orcaSessionId` と突き合わせて名前にする。ボットの worktree のセッション（チャット）は、ボットごとに 1 つのノードにまとめる。
 - worker の担当エージェントは、`worker-show` の `assigneePaneKey`（含まれるセッション ID）で `ps` のエージェントと突き合わせる。coordinator や別の worker と同じ worktree に居ても取り違えない。引くのは走っている worker と、終わった worker のうち新しい 20 件。dispatch の担当は変わらないので、引けた値は dispatch ごとに覚え、終わった後も使う。担当を引けていない worker は推測で結ばず、出さない。
 - worker の依頼元は、worker のエージェントの `parentPaneKey` が指すペインのエージェント。
-- worker が送るメッセージの送り手は `dispatch:<dispatchId>` なので、`worker-list` の `dispatchId` で担当のエージェントに結ぶ。その worker が走っていて、質問に返事が付いていない間、ノードに「依頼元の返事待ち」を出す。返事は、質問を指す `thread_id` / `payload.requestId` か、質問を出した dispatch 宛てに後から来たメッセージで判定する（同じ担当の別の dispatch 宛ての通知では閉じない）。
+- worker が送るメッセージの送り手は `dispatch:<dispatchId>` なので、`worker-list` の `dispatchId` で担当のエージェントに結ぶ。その質問を出した dispatch が走っていて（`payload.dispatchId` があればその dispatch、無ければ送り手のハンドルで決める）、質問に返事が付いていない間、ノードに「依頼元の返事待ち」を出す。返事は、質問を指す `thread_id` / `payload.requestId` か、質問を出した dispatch 宛てに後から来たメッセージで判定する（同じ担当の別の dispatch 宛ての通知では閉じない）。
 - 未読を NEEDS YOU にするかは、`ps` の `botHome`（ボットのホーム）、`bot`（ボットのワークスペース）、worker かどうか（`worker-list` の担当か、`parentPaneKey` があるか）で決める。
 - `ps` に居ない送り手は、`payload.botRequest.from` にボット名があればそれを、無ければセッション ID の先頭 6 文字を出す。
 - ボットの一覧と Item はボットの数だけ CLI を呼ぶので、15 秒のあいだ使い回す。

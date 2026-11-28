@@ -480,18 +480,30 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
   const ends = new Map(
     raw.messages.map((m, i) => [
       flows[i],
-      { from: sessionKey(m.from_handle), to: sessionKey(m.to_handle) },
+      {
+        from: sessionKey(m.from_handle),
+        to: sessionKey(m.to_handle),
+        dispatchId: payloadOf(m)?.dispatchId,
+      },
     ]),
   );
 
-  /** 送り手が走っている worker か。dispatch のハンドルならその dispatch、セッションならその担当を見る。 */
-  const asksAsRunning = (from: string | undefined) =>
-    assignees.some(
+  /**
+   * 質問を出した dispatch がまだ走っているか。payload.dispatchId があれば、その dispatch だけを見る
+   * （送り手がセッションの形でも、同じセッションの別の dispatch が走っているかは見ない）。
+   * 無いときは、送り手が dispatch のハンドルならその dispatch、セッションならその担当を見る。
+   */
+  const asksAsRunning = (f: Flow) => {
+    const { from, dispatchId } = ends.get(f) ?? {};
+    return assignees.some(
       ({ w, found }) =>
         w.outcome === "in_progress" &&
-        (from === `dispatch:${w.dispatchId}` ||
-          (!!from && from === sessionKey(found?.agent.orcaSessionId))),
+        (typeof dispatchId === "string" && dispatchId
+          ? w.dispatchId === dispatchId
+          : from === `dispatch:${w.dispatchId}` ||
+            (!!from && from === sessionKey(found?.agent.orcaSessionId))),
     );
+  };
 
   // 返事がどの依頼に付いたか（thread_id か payload.requestId）。
   const answered = new Set<string>();
@@ -526,7 +538,7 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
       now - f.at < STALE_MS;
     // 質問の返事を待っている worker。答えるのは依頼元なので、NEEDS YOU にはしない。
     // 終わった dispatch の質問は、もう返事を待っていないので印を付けない。
-    if (f.live && f.type === "question" && asksAsRunning(ends.get(f)?.from))
+    if (f.live && f.type === "question" && asksAsRunning(f))
       hints.set(nodeOf(f.from), "asking");
   }
 

@@ -289,6 +289,7 @@ function workerSources(
     to: string;
     ago: number;
     thread_id?: string;
+    payload?: unknown;
   }[],
 ) {
   return {
@@ -387,6 +388,42 @@ test("終わった worker の質問には「依頼元の返事待ち」を付け
     workerHint(workerSources(dispatches, [question("ctx_new")])).hint,
     "asking",
   );
+});
+
+test("セッションの形の質問は、payload.dispatchId の dispatch が走っているときだけ「依頼元の返事待ち」", () => {
+  const dispatches = [
+    { id: "ctx_new", outcome: "in_progress" },
+    { id: "ctx_old", outcome: "succeeded" },
+  ];
+  const question = (payload?: unknown) => ({
+    id: "msg_q",
+    thread_id: "msg_q",
+    type: "question",
+    from: "orca_session_id:worker",
+    to: "run:run_1",
+    ago: 60_000,
+    ...(payload === undefined ? {} : { payload }),
+  });
+  const hintFor = (payload?: unknown) =>
+    workerHint(workerSources(dispatches, [question(payload)])).hint;
+  // 終わった dispatch の質問には、同じセッションの新しい dispatch が走っていても付けない。
+  assert.equal(hintFor({ dispatchId: "ctx_old" }), "unread");
+  assert.equal(hintFor({ dispatchId: "ctx_new" }), "asking");
+  // payload は JSON の文字列でも来る。一覧に無い dispatch は走っていないものとして扱う。
+  assert.equal(hintFor(JSON.stringify({ dispatchId: "ctx_old" })), "unread");
+  assert.equal(hintFor({ dispatchId: "ctx_gone" }), "unread");
+  // payload に dispatch の ID が無いときだけ、セッションの担当が走っているかで決める。
+  assert.equal(hintFor(), "asking");
+  // dispatch のハンドルの質問でも、payload.dispatchId を優先する。
+  const viaHandle = workerHint(
+    workerSources(dispatches, [
+      {
+        ...question({ dispatchId: "ctx_old" }),
+        from: "dispatch:ctx_new",
+      },
+    ]),
+  ).hint;
+  assert.equal(viaHandle, "unread");
 });
 
 test("同じセッションが担当する別の dispatch 宛ての通知では、質問を閉じない", () => {
