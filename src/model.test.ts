@@ -187,6 +187,7 @@ test("未読を NEEDS YOU に出すのは、ボットのホームのチャット
     ],
   );
   // 外した未読は、ノードの弱い印に残す。needs you のノードには付けない。
+  // 印のためだけにノードは足さない（やりとりの無い worker と child は図に出ない）。
   assert.deepEqual(
     s.nodes.map((n) => [n.id, n.needsYou, n.unread]),
     [

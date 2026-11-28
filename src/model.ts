@@ -525,6 +525,7 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
     .slice(0, RECENT_LIMIT);
 
   // 人を待つノード、やりとりのあるノード、待機中のボットの順に並べ、上限を超えたら後ろから落とす。
+  // NEEDS YOU に出さない未読だけのノードは足さない（終わった worker が図に残り続けるため）。
   const nodeIds: string[] = [...needing];
   const push = (id: string) => {
     if (id && !nodeIds.includes(id)) nodeIds.push(id);
