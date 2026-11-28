@@ -39,9 +39,7 @@ orca plugin open local.agent-map --panel agent-map
   - 許可待ち・返事待ち: どのエージェントのものでも出す（worker やボットの作業用ワークスペースのチャットも）。
   - 未読: オーナーが直接話す相手のものだけ出す。ボットのホームのチャットと、ボットに属さないエージェント。worker と、ボットのホーム以外のワークスペースのチャットの未読は出さない（結果は依頼元に届くので、見るのは依頼元で足りる）。
   - Needs you: ボットの Item が Needs you のとき。
-- **弱い印（NEEDS YOU には出さない）**: ノードの右端に小さく出す。点滅しない。ノードの title にも文字で出す。
-  - 「?」の輪（依頼元の返事待ち）: worker が依頼元に質問を上げ、返事を待っている。答えるのは依頼元。
-  - 小さい輪（未読）: NEEDS YOU に出さない未読がある。
+- **未読の弱い印**: NEEDS YOU に出さない未読があるノードは、右端に小さい輪を出す。点滅しない。ノードの title にも「未読」と出す。
 - **行やノードを開く**: NEEDS YOU / IN FLIGHT / RECENT の行と図のノードをクリック（または Tab で選んで Enter / Space）すると、その相手を Orca で開く。
   - ターミナルで動くエージェント: そのペインまでフォーカスする（`terminal.focus`）。
   - チャットのエージェント・worker: そのワークスペースを開く（`workspace.open`）。どのチャットのタブを出すかを選ぶ API は無いので、タブは Orca が前に出していたものになる。
@@ -82,7 +80,7 @@ Orca の plugin API には orchestration の inbox や worker 一覧を読むメ
 | 表示                                                  | コマンド                                                                                         | 使う項目                                                                                                                                                                                          |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 依頼の線、IN FLIGHT、RECENT                           | `orca orchestration inbox --json --full --limit 100`                                             | `from_handle` / `to_handle` / `type` / `subject` / `created_at` / `thread_id` / `payload`                                                                                                         |
-| 走っている worker                                     | `orca orchestration worker-list --json`                                                          | `dispatchId` / `workspace` / `outcome` / `liveness` / `taskId`                                                                                                                                    |
+| 走っている worker                                     | `orca orchestration worker-list --json`                                                          | `workspace` / `outcome` / `liveness` / `taskId`                                                                                                                                                   |
 | worker の担当エージェント                             | `orca orchestration worker-show --dispatch <id> --full --json`                                   | `dispatch.assigneePaneKey`                                                                                                                                                                        |
 | 名前、状態、worker の依頼元、許可待ち・返事待ち・未読 | `orca worktree ps --json`                                                                        | `worktreeId` / `bot` / `botHome` / `agents[].orcaSessionId` / `paneKey` / `parentPaneKey` / `activity.status` / `activity.unread` / `toolName` / `lastAssistantMessage` / `taskTitle`             |
 | チケットのバッジ                                      | `orca worktree ps --json`（上と同じ呼び出し）                                                    | `linkedItems[]`（`provider` / `type` / `number` / `identifier` / `url` / `repoId`）/ `linkedPR`（`number` / `url`）/ `linkedIssue` / `linkedLinearIssue` / `linkedGitLabMR` / `linkedGitLabIssue` |
@@ -92,7 +90,6 @@ Orca の plugin API には orchestration の inbox や worker 一覧を読むメ
 - inbox のセッション ID は `worktree ps` の `orcaSessionId` と突き合わせて名前にする。ボットの worktree のセッション（チャット）は、ボットごとに 1 つのノードにまとめる。
 - worker の担当エージェントは、`worker-show` の `assigneePaneKey`（含まれるセッション ID）で `ps` のエージェントと突き合わせる。coordinator や別の worker と同じ worktree に居ても取り違えない。引くのは走っている worker と、終わった worker のうち新しい 20 件。dispatch の担当は変わらないので、引けた値は dispatch ごとに覚え、終わった後も使う。担当を引けていない worker は推測で結ばず、出さない。
 - worker の依頼元は、worker のエージェントの `parentPaneKey` が指すペインのエージェント。
-- worker が送るメッセージの送り手は `dispatch:<dispatchId>` なので、`worker-list` の `dispatchId` で担当のエージェントに結ぶ。その質問を出した dispatch が走っていて（`payload.dispatchId` があればその dispatch、無ければ送り手のハンドルで決める）、質問に返事が付いていない間、ノードに「依頼元の返事待ち」を出す。返事は、質問を指す `thread_id` / `payload.requestId` か、質問を出した dispatch 宛てに後から来たメッセージで判定する（同じ担当の別の dispatch 宛ての通知では閉じない）。
 - 未読を NEEDS YOU にするかは、`ps` の `botHome`（ボットのホーム）、`bot`（ボットのワークスペース）、worker かどうか（`worker-list` の担当か、`parentPaneKey` があるか）で決める。
 - `ps` に居ない送り手は、`payload.botRequest.from` にボット名があればそれを、無ければセッション ID の先頭 6 文字を出す。
 - ボットの一覧と Item はボットの数だけ CLI を呼ぶので、15 秒のあいだ使い回す。

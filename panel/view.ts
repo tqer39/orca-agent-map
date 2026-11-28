@@ -4,7 +4,6 @@ import type {
   MapNode,
   Need,
   NeedReason,
-  NodeHint,
   NeedTarget,
   Snapshot,
 } from "../src/model";
@@ -235,11 +234,6 @@ function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-export const HINT_LABELS: Record<NodeHint, string> = {
-  asking: "依頼元の返事待ち",
-  unread: "未読",
-};
-
 export function renderGraph(
   snapshot: Snapshot,
   width: number,
@@ -271,18 +265,15 @@ export function renderGraph(
       const mark = p.node.needsYou
         ? `<circle class="needs-mark" cx="11" cy="${cy}" r="6"/><text class="needs-glyph" x="11" y="${cy + 3.5}" text-anchor="middle">!</text>`
         : `<circle class="dot ${p.node.state}" cx="11" cy="${cy}" r="4"/>`;
-      // needs you でないノードの弱い印。右端に小さく出し、title の文言でも伝える。
-      const hint = p.node.needsYou ? undefined : p.node.hint;
-      const hintMark = hint
-        ? `<circle class="hint-mark ${hint}" cx="${nodeW - 10}" cy="${cy}" r="${hint === "asking" ? 6 : 3}"/>` +
-          (hint === "asking"
-            ? `<text class="hint-glyph" x="${nodeW - 10}" y="${cy + 3.5}" text-anchor="middle">?</text>`
-            : "")
+      // NEEDS YOU に出さない未読の弱い印。右端に小さく出し、title の文言でも伝える。
+      const unread = !p.node.needsYou && p.node.unread === true;
+      const unreadMark = unread
+        ? `<circle class="unread-mark" cx="${nodeW - 10}" cy="${cy}" r="3"/>`
         : "";
       const state = p.node.needsYou
         ? `${p.node.state}, needs you`
-        : hint
-          ? `${p.node.state}, ${HINT_LABELS[hint]}`
+        : unread
+          ? `${p.node.state}, 未読`
           : p.node.state;
       const key = `node:${p.node.id}`;
       const go = actionFor(snapshot, key, false)
@@ -293,8 +284,8 @@ export function renderGraph(
         `<title>${escapeHtml(p.node.label)} (${state})</title>` +
         `<rect width="${nodeW}" height="${NODE_H}" rx="6"/>` +
         mark +
-        `<text x="21" y="${cy + 4}">${escapeHtml(truncate(p.node.label, hint ? maxChars - 2 : maxChars))}</text>` +
-        hintMark +
+        `<text x="21" y="${cy + 4}">${escapeHtml(truncate(p.node.label, unread ? maxChars - 2 : maxChars))}</text>` +
+        unreadMark +
         `</g>` +
         renderNodeTickets(
           snapshot.tickets[p.node.id],

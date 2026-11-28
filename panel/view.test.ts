@@ -118,27 +118,23 @@ test("人を待つノードは ! の印と title で示す", () => {
   assert.ok(svg.includes("needs you)"));
 });
 
-test("弱い印（依頼元の返事待ち・未読）は needs の枠にせず、右端の印と title で示す", () => {
+test("NEEDS YOU に出さない未読は needs の枠にせず、右端の印と title で示す", () => {
   const node = snapshot.nodes.find((n) => !n.needsYou);
   assert.ok(node);
-  const graph = (hint: "asking" | "unread") =>
-    renderGraph({ ...snapshot, nodes: [{ ...node, hint }] }, 320);
-  const asking = graph("asking");
-  assert.ok(asking.includes('class="hint-mark asking"'));
-  assert.ok(asking.includes(`(${node.state}, 依頼元の返事待ち)`));
-  const unread = graph("unread");
-  assert.ok(unread.includes('class="hint-mark unread"'));
-  assert.ok(unread.includes(`(${node.state}, 未読)`));
-  for (const svg of [asking, unread]) {
-    assert.ok(!svg.includes(' needs"'));
-    assert.ok(!svg.includes("needs you"));
-  }
-  // needs you のノードには弱い印を重ねない。
-  const both = renderGraph(
-    { ...snapshot, nodes: [{ ...node, needsYou: true, hint: "unread" }] },
+  const svg = renderGraph(
+    { ...snapshot, nodes: [{ ...node, unread: true }] },
     320,
   );
-  assert.ok(!both.includes("hint-mark"));
+  assert.ok(svg.includes('class="unread-mark"'));
+  assert.ok(svg.includes(`(${node.state}, 未読)`));
+  assert.ok(!svg.includes(' needs"'));
+  assert.ok(!svg.includes("needs you"));
+  // needs you のノードには弱い印を重ねない。
+  const both = renderGraph(
+    { ...snapshot, nodes: [{ ...node, needsYou: true, unread: true }] },
+    320,
+  );
+  assert.ok(!both.includes("unread-mark"));
 });
 
 test("取得に失敗したら、いつの状態かと失敗の中身を出す", () => {
