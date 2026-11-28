@@ -67,7 +67,7 @@ test("CLI の結果を 1 つのスナップショットにまとめる", async (
   assert.equal(snapshot.inFlight.length, 4);
   assert.deepEqual(
     snapshot.needsYou.map((n) => n.reason),
-    ["permission", "item", "unread"],
+    ["permission", "item"],
   );
   assert.ok(snapshot.nodes.some((n) => n.label === "Archivist"));
   assert.deepEqual(snapshot.errors, []);

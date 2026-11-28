@@ -20,6 +20,11 @@ export interface MapNode {
   state: AgentState;
   /** 人（オーナー）の対応を待っている。 */
   needsYou: boolean;
+  /**
+   * NEEDS YOU に出さない未読がある（worker や、ボットのホーム以外のチャット）。
+   * needsYou のノードには付けない。図では弱い印にする。
+   */
+  unread?: true;
 }
 
 /** permission: 実行の許可待ち / input: 返事待ち / item: ボットの Item が Needs you / unread: 未読。 */
@@ -224,11 +229,16 @@ function firstLine(text: string | null | undefined, max = 140): string {
 
 const NEED_ORDER: NeedReason[] = ["permission", "input", "item", "unread"];
 
-/** エージェントが人を待っているか。activity が無い古い Orca では state を見る。 */
+/**
+ * エージェントが人を待っているか。activity が無い古い Orca では state を見る。
+ * 未読は、オーナーが直接話す相手のものだけを Need で返す。それ以外の未読は "quiet"
+ * （ノードの弱い印にするだけで、NEEDS YOU には出さない）。
+ */
 function agentNeed(
   agent: RawAgent,
   unread: boolean,
-): Omit<Need, "id" | "node"> | null {
+  ownerFacing: boolean,
+): Omit<Need, "id" | "node"> | "quiet" | null {
   const status = agent.activity?.status ?? agent.state;
   const at = agent.stateStartedAt ?? 0;
   if (status === "blocked") {
@@ -245,6 +255,7 @@ function agentNeed(
     };
   }
   if (agent.activity?.unread ?? unread) {
+    if (!ownerFacing) return "quiet";
     return {
       reason: "unread",
       // 行の理由（未読）と同じことを言うだけの代わりの文は出さない。無ければ空にする。
@@ -318,6 +329,8 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
   const needs: Need[] = [];
   const tickets: Record<string, Ticket[]> = {};
   const targets: Record<string, NeedTarget> = {};
+  /** NEEDS YOU に出さない未読のあるノード。 */
+  const quietUnread = new Set<string>();
   const nodeOf = (session: string) => nodeOfSession.get(session) ?? session;
 
   const addNode = (id: string, info: AgentInfo) => {
@@ -359,8 +372,14 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
       const target = agentTarget(wt, agent);
       // ボットは複数のチャットを 1 つのノードにまとめるので、下でホームを開く先にする。
       if (!bot && target) targets[id] = target;
-      const need = agentNeed(agent, wt.unread === true);
-      if (need) {
+      // 未読を NEEDS YOU にするのは、オーナーが直接話す相手だけ（ボットのホームのチャットと、
+      // ボットに属さないエージェント）。worker とボットの作業用ワークスペースの結果は依頼元に
+      // 届くので、オーナーが見るのは依頼元で足りる。担当を引けていない worker も parentPaneKey で外す。
+      const ownerFacing =
+        !isWorker && !agent.parentPaneKey && (wt.botHome === true || !wt.bot);
+      const need = agentNeed(agent, wt.unread === true, ownerFacing);
+      if (need === "quiet") quietUnread.add(id);
+      else if (need) {
         needs.push({
           id: `agent:${session}`,
           node: id,
@@ -506,6 +525,7 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
     .slice(0, RECENT_LIMIT);
 
   // 人を待つノード、やりとりのあるノード、待機中のボットの順に並べ、上限を超えたら後ろから落とす。
+  // NEEDS YOU に出さない未読だけのノードは足さない（終わった worker が図に残り続けるため）。
   const nodeIds: string[] = [...needing];
   const push = (id: string) => {
     if (id && !nodeIds.includes(id)) nodeIds.push(id);
@@ -522,6 +542,7 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
         state: "unknown",
       }),
       needsYou: needing.has(id),
+      ...(!needing.has(id) && quietUnread.has(id) ? { unread: true } : {}),
     }),
   );
 

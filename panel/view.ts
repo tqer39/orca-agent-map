@@ -265,9 +265,16 @@ export function renderGraph(
       const mark = p.node.needsYou
         ? `<circle class="needs-mark" cx="11" cy="${cy}" r="6"/><text class="needs-glyph" x="11" y="${cy + 3.5}" text-anchor="middle">!</text>`
         : `<circle class="dot ${p.node.state}" cx="11" cy="${cy}" r="4"/>`;
+      // NEEDS YOU に出さない未読の弱い印。右端に小さく出し、title の文言でも伝える。
+      const unread = !p.node.needsYou && p.node.unread === true;
+      const unreadMark = unread
+        ? `<circle class="unread-mark" cx="${nodeW - 10}" cy="${cy}" r="3"/>`
+        : "";
       const state = p.node.needsYou
         ? `${p.node.state}, needs you`
-        : p.node.state;
+        : unread
+          ? `${p.node.state}, 未読`
+          : p.node.state;
       const key = `node:${p.node.id}`;
       const go = actionFor(snapshot, key, false)
         ? goAttrs(key, `${p.node.label} (${state}): Orca で開く`, "aria-label")
@@ -277,7 +284,8 @@ export function renderGraph(
         `<title>${escapeHtml(p.node.label)} (${state})</title>` +
         `<rect width="${nodeW}" height="${NODE_H}" rx="6"/>` +
         mark +
-        `<text x="21" y="${cy + 4}">${escapeHtml(truncate(p.node.label, maxChars))}</text>` +
+        `<text x="21" y="${cy + 4}">${escapeHtml(truncate(p.node.label, unread ? maxChars - 2 : maxChars))}</text>` +
+        unreadMark +
         `</g>` +
         renderNodeTickets(
           snapshot.tickets[p.node.id],

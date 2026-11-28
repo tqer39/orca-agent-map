@@ -122,6 +122,7 @@ export function demoSources(now: number): RawSources {
       {
         worktreeId: "repo::research",
         bot: "Researcher",
+        // ホームではないボットのチャットの未読は NEEDS YOU に出さず、ノードの弱い印にする。
         agents: [
           {
             orcaSessionId: ids.researcher,
