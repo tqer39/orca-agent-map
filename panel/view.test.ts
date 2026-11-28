@@ -94,6 +94,28 @@ test("NEEDS YOU を一番上に出し、理由を文字でも示す", () => {
   assert.ok(!renderLists(snapshot, true, true).includes("来週の定例"));
 });
 
+test("NEEDS YOU の行: 本文が空なら本文の段を出さない（伏せているときも）", () => {
+  const need: Need = {
+    id: "agent:x",
+    node: "x",
+    reason: "unread",
+    text: "",
+    at: NOW,
+  };
+  for (const masked of [false, true]) {
+    const html = renderNeed(snapshot, need, masked, true);
+    assert.ok(html.includes("未読"));
+    assert.ok(!html.includes('class="subject'));
+  }
+  const said = renderNeed(
+    snapshot,
+    { ...need, text: "表を作りました" },
+    false,
+    true,
+  );
+  assert.ok(said.includes('<div class="subject">表を作りました</div>'));
+});
+
 test("人を待つノードは ! の印と title で示す", () => {
   const svg = renderGraph(snapshot, 320);
   assert.equal((svg.match(/class="node [a-z]+ needs"/g) ?? []).length, 3);

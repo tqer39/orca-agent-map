@@ -363,7 +363,10 @@ export function renderNeed(
   masked: boolean,
   external: boolean,
 ): string {
-  const text = masked ? "••••••" : escapeHtml(n.text);
+  // 本文が空の行（最後の返事がまだ無い未読）は、伏せているときも本文の段を出さない。
+  const subject = n.text
+    ? `<div class="subject${masked ? " masked" : ""}">${masked ? "••••••" : escapeHtml(n.text)}</div>`
+    : "";
   const go = goOf(snapshot, n.target, n.url, external);
   const title = go?.kind === "orca" ? NEED_OPEN_TITLE : NEED_LINK_TITLE;
   const item =
@@ -374,7 +377,7 @@ export function renderNeed(
     `<span class="who">${escapeHtml(labelOf(snapshot, n.node))}</span>${item}` +
     `<span class="kind needs ${n.reason}">${NEED_LABELS[n.reason]}</span>` +
     `<time>${n.at ? relativeTime(n.at, snapshot.at) : ""}</time></div>` +
-    `<div class="subject${masked ? " masked" : ""}">${text}</div></div>` +
+    `${subject}</div>` +
     renderTickets(n.tickets, `need:${n.id}`, { masked, demo: snapshot.demo }) +
     `</li>`
   );
