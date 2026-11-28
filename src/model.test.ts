@@ -130,11 +130,153 @@ test("許可待ち・Needs you の Item・未読を NEEDS YOU に優先順で出
     [
       [ids.builderA, "permission", "Bash の実行許可を待っています"],
       ["bot:Scheduler", "item", "来週の定例は火曜と木曜のどちらにしますか？"],
-      ["bot:Researcher", "unread", "認証ライブラリの比較表ができました"],
     ],
   );
   const needing = s.nodes.filter((n) => n.needsYou).map((n) => n.label);
-  assert.deepEqual(needing, ["builder-a", "Scheduler", "Researcher"]);
+  assert.deepEqual(needing, ["builder-a", "Scheduler"]);
+  // ホームではないボットのチャットの未読は、行にせずノードの弱い印にする。
+  assert.equal(s.nodes.find((n) => n.label === "Researcher")?.hint, "unread");
+});
+
+/** 未読・許可待ち・返事待ちの出し分けを確かめる、役割の違うエージェントの組。 */
+function mixedSources(status: string, unread: boolean) {
+  const activity = { status, unread };
+  return {
+    messages: [],
+    workers: [
+      { dispatchId: "ctx_w", workspace: "wt-worker", assigneePaneKey: "p-w" },
+    ],
+    worktrees: [
+      {
+        worktreeId: "home",
+        bot: "Desk",
+        botHome: true,
+        agents: [{ orcaSessionId: "home-chat", activity }],
+      },
+      {
+        worktreeId: "wt-solo",
+        agents: [{ orcaSessionId: "solo", displayName: "solo", activity }],
+      },
+      {
+        worktreeId: "wt-task",
+        bot: "Helper",
+        agents: [{ orcaSessionId: "task-chat", activity }],
+      },
+      {
+        worktreeId: "wt-worker",
+        bot: "Desk",
+        agents: [
+          { orcaSessionId: "worker", paneKey: "p-w", activity },
+          // 担当を引けていない worker も、依頼元（parentPaneKey）があれば worker とみなす。
+          { orcaSessionId: "child", parentPaneKey: "p-home", activity },
+        ],
+      },
+    ],
+    bots: ["Desk", "Helper"],
+    items: [],
+  };
+}
+
+test("未読を NEEDS YOU に出すのは、ボットのホームのチャットとボットに属さないエージェントだけ", () => {
+  const s = buildSnapshot(mixedSources("done", true), NOW);
+  assert.deepEqual(
+    s.needsYou.map((n) => [n.id, n.reason]),
+    [
+      ["agent:home-chat", "unread"],
+      ["agent:solo", "unread"],
+    ],
+  );
+  // 外した未読は、ノードの弱い印に残す。needs you のノードには付けない。
+  assert.deepEqual(
+    s.nodes.map((n) => [n.id, n.needsYou, n.hint]),
+    [
+      ["bot:Desk", true, undefined],
+      ["solo", true, undefined],
+      ["bot:Helper", false, "unread"],
+    ],
+  );
+});
+
+test("許可待ち・返事待ちは、worker でもホーム以外のチャットでも NEEDS YOU に出す", () => {
+  for (const [status, reason] of [
+    ["blocked", "permission"],
+    ["waiting", "input"],
+  ]) {
+    const s = buildSnapshot(mixedSources(status, false), NOW);
+    assert.deepEqual(
+      s.needsYou.map((n) => [n.id, n.reason]).sort(),
+      ["home-chat", "solo", "task-chat", "worker", "child"]
+        .map((id) => [`agent:${id}`, reason])
+        .sort(),
+    );
+  }
+});
+
+test("質問を上げている worker: dispatch: のハンドルを worker に結び、ノードに「依頼元の返事待ち」を付ける", () => {
+  const sources = (answered: boolean) => ({
+    messages: [
+      {
+        id: "q1",
+        type: "question",
+        from_handle: "dispatch:ctx_w",
+        to_handle: "run:run_1",
+        subject: "どちらの形式にしますか",
+        created_at: new Date(NOW - 60_000).toISOString(),
+      },
+      ...(answered
+        ? [
+            {
+              id: "a1",
+              type: "status",
+              from_handle: "run:run_1",
+              to_handle: "dispatch:ctx_w",
+              subject: "Re: Question",
+              created_at: new Date(NOW - 30_000).toISOString(),
+              thread_id: "q1",
+            },
+          ]
+        : []),
+    ],
+    workers: [
+      {
+        dispatchId: "ctx_w",
+        workspace: "wt-worker",
+        outcome: "in_progress",
+        assigneePaneKey: "p-w",
+      },
+    ],
+    worktrees: [
+      {
+        worktreeId: "wt-worker",
+        displayName: "builder",
+        createdAt: NOW - 120_000,
+        agents: [
+          {
+            orcaSessionId: "worker",
+            paneKey: "p-w",
+            activity: { status: "done", unread: true },
+            lastAssistantMessage: "質問を送りました",
+          },
+        ],
+      },
+    ],
+    bots: [],
+    items: [],
+  });
+  const asking = buildSnapshot(sources(false), NOW);
+  assert.deepEqual(asking.needsYou, []);
+  assert.deepEqual(
+    asking.inFlight.map((f) => [f.id, f.from, f.to]),
+    [
+      ["q1", "worker", "run:run_1"],
+      ["ctx_w", "coordinator", "worker"],
+    ],
+  );
+  const hintOf = (s: typeof asking) =>
+    s.nodes.find((n) => n.id === "worker")?.hint;
+  assert.equal(hintOf(asking), "asking");
+  // 返事が付いたら「依頼元の返事待ち」を外す（未読の印は残る）。
+  assert.equal(hintOf(buildSnapshot(sources(true), NOW)), "unread");
 });
 
 test("返事待ち（waiting）は input、ps に居ないボットの Item もノードにする", () => {

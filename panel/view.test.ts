@@ -85,11 +85,7 @@ test("進行中が 0 件でも空の文言を出し、RECENT はそのまま見�
 test("NEEDS YOU を一番上に出し、理由を文字でも示す", () => {
   const html = renderLists(snapshot, false, true);
   assert.ok(html.indexOf("NEEDS YOU") < html.indexOf("IN FLIGHT"));
-  assert.ok(
-    html.includes("許可待ち") &&
-      html.includes("Needs you") &&
-      html.includes("未読"),
-  );
+  assert.ok(html.includes("許可待ち") && html.includes("Needs you"));
   assert.ok(html.includes("来週の定例は火曜と木曜のどちらにしますか？"));
   assert.ok(!renderLists(snapshot, true, true).includes("来週の定例"));
 });
@@ -118,8 +114,31 @@ test("NEEDS YOU の行: 本文が空なら本文の段を出さない（伏せ�
 
 test("人を待つノードは ! の印と title で示す", () => {
   const svg = renderGraph(snapshot, 320);
-  assert.equal((svg.match(/class="node [a-z]+ needs"/g) ?? []).length, 3);
+  assert.equal((svg.match(/class="node [a-z]+ needs"/g) ?? []).length, 2);
   assert.ok(svg.includes("needs you)"));
+});
+
+test("弱い印（依頼元の返事待ち・未読）は needs の枠にせず、右端の印と title で示す", () => {
+  const node = snapshot.nodes.find((n) => !n.needsYou);
+  assert.ok(node);
+  const graph = (hint: "asking" | "unread") =>
+    renderGraph({ ...snapshot, nodes: [{ ...node, hint }] }, 320);
+  const asking = graph("asking");
+  assert.ok(asking.includes('class="hint-mark asking"'));
+  assert.ok(asking.includes(`(${node.state}, 依頼元の返事待ち)`));
+  const unread = graph("unread");
+  assert.ok(unread.includes('class="hint-mark unread"'));
+  assert.ok(unread.includes(`(${node.state}, 未読)`));
+  for (const svg of [asking, unread]) {
+    assert.ok(!svg.includes(' needs"'));
+    assert.ok(!svg.includes("needs you"));
+  }
+  // needs you のノードには弱い印を重ねない。
+  const both = renderGraph(
+    { ...snapshot, nodes: [{ ...node, needsYou: true, hint: "unread" }] },
+    320,
+  );
+  assert.ok(!both.includes("hint-mark"));
 });
 
 test("取得に失敗したら、いつの状態かと失敗の中身を出す", () => {

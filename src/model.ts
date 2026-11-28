@@ -20,7 +20,15 @@ export interface MapNode {
   state: AgentState;
   /** 人（オーナー）の対応を待っている。 */
   needsYou: boolean;
+  /** needsYou でないノードに付ける弱い印。 */
+  hint?: NodeHint;
 }
+
+/**
+ * asking: worker が依頼元に質問を上げ、返事を待っている（オーナーではなく依頼元が答える）。
+ * unread: NEEDS YOU に出さない未読がある（worker や、ボットのホーム以外のチャット）。
+ */
+export type NodeHint = "asking" | "unread";
 
 /** permission: 実行の許可待ち / input: 返事待ち / item: ボットの Item が Needs you / unread: 未読。 */
 export type NeedReason = "permission" | "input" | "item" | "unread";
@@ -188,6 +196,9 @@ export function sessionKey(handle: string | null | undefined): string {
   return (handle ?? "").replace(/^orca_session_id:/, "");
 }
 
+/** worker が coordinator に送るメッセージの送り手は、セッション ID ではなく `dispatch:<dispatchId>`。 */
+const DISPATCH_HANDLE = /^dispatch:/;
+
 function toState(value: string | undefined): AgentState {
   return value === "working" ||
     value === "blocked" ||
@@ -224,11 +235,16 @@ function firstLine(text: string | null | undefined, max = 140): string {
 
 const NEED_ORDER: NeedReason[] = ["permission", "input", "item", "unread"];
 
-/** エージェントが人を待っているか。activity が無い古い Orca では state を見る。 */
+/**
+ * エージェントが人を待っているか。activity が無い古い Orca では state を見る。
+ * 未読は、オーナーが直接話す相手のものだけを "unread" で返す。それ以外の未読は "hint"
+ * （ノードの弱い印にするだけで、NEEDS YOU には出さない）。
+ */
 function agentNeed(
   agent: RawAgent,
   unread: boolean,
-): Omit<Need, "id" | "node"> | null {
+  ownerFacing: boolean,
+): Omit<Need, "id" | "node"> | "hint" | null {
   const status = agent.activity?.status ?? agent.state;
   const at = agent.stateStartedAt ?? 0;
   if (status === "blocked") {
@@ -245,6 +261,7 @@ function agentNeed(
     };
   }
   if (agent.activity?.unread ?? unread) {
+    if (!ownerFacing) return "hint";
     return {
       reason: "unread",
       // 行の理由（未読）と同じことを言うだけの代わりの文は出さない。無ければ空にする。
@@ -318,7 +335,20 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
   const needs: Need[] = [];
   const tickets: Record<string, Ticket[]> = {};
   const targets: Record<string, NeedTarget> = {};
+  const hints = new Map<string, NodeHint>();
   const nodeOf = (session: string) => nodeOfSession.get(session) ?? session;
+  /** dispatch ID → 担当の worker のセッション。`dispatch:<id>` のハンドルを worker に結ぶ。 */
+  const sessionOfDispatch = new Map<string, string>();
+  for (const { w, found } of assignees) {
+    const session = sessionKey(found?.agent.orcaSessionId);
+    if (session) sessionOfDispatch.set(w.dispatchId, session);
+  }
+  const endpoint = (handle: string | undefined) => {
+    const key = sessionKey(handle);
+    return DISPATCH_HANDLE.test(key)
+      ? (sessionOfDispatch.get(key.replace(DISPATCH_HANDLE, "")) ?? key)
+      : key;
+  };
 
   const addNode = (id: string, info: AgentInfo) => {
     const known = nodesById.get(id);
@@ -359,8 +389,14 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
       const target = agentTarget(wt, agent);
       // ボットは複数のチャットを 1 つのノードにまとめるので、下でホームを開く先にする。
       if (!bot && target) targets[id] = target;
-      const need = agentNeed(agent, wt.unread === true);
-      if (need) {
+      // 未読を NEEDS YOU にするのは、オーナーが直接話す相手だけ（ボットのホームのチャットと、
+      // ボットに属さないエージェント）。worker とボットの作業用ワークスペースの結果は依頼元に
+      // 届くので、オーナーが見るのは依頼元で足りる。担当を引けていない worker も parentPaneKey で外す。
+      const ownerFacing =
+        !isWorker && !agent.parentPaneKey && (wt.botHome === true || !wt.bot);
+      const need = agentNeed(agent, wt.unread === true, ownerFacing);
+      if (need === "hint") hints.set(id, "unread");
+      else if (need) {
         needs.push({
           id: `agent:${session}`,
           node: id,
@@ -408,7 +444,7 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
   const needing = new Set(needs.map((n) => n.node));
 
   const flows: Flow[] = raw.messages.map((m) => {
-    const from = sessionKey(m.from_handle);
+    const from = endpoint(m.from_handle);
     // ps に居ない送り手（終わったセッション）でも、ボットの依頼なら payload にボット名がある。
     const payload = payloadOf(m);
     const named = (payload?.botRequest ?? payload?.botAnswer) as
@@ -430,7 +466,7 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
     return {
       id: m.id,
       from,
-      to: sessionKey(m.to_handle),
+      to: endpoint(m.to_handle),
       type: m.type,
       subject: m.subject ?? "",
       at: Number.isFinite(at) ? at : 0,
@@ -467,6 +503,9 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
       !answered.has(f.id) &&
       !repliedLater(f) &&
       now - f.at < STALE_MS;
+    // 質問の返事を待っている worker。答えるのは依頼元なので、NEEDS YOU にはしない。
+    if (f.live && f.type === "question" && workerSessions.has(f.from))
+      hints.set(nodeOf(f.from), "asking");
   }
 
   // worker は走っている間と、終わってから WORKER_LINGER_MS の間だけ出す。
@@ -522,6 +561,7 @@ export function buildSnapshot(raw: RawSources, now: number): Snapshot {
         state: "unknown",
       }),
       needsYou: needing.has(id),
+      ...(!needing.has(id) && hints.has(id) ? { hint: hints.get(id) } : {}),
     }),
   );
 
