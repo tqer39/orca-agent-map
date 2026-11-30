@@ -16,6 +16,7 @@ GitHub Actions を使うリポジトリでは、すべてのワークフロー�
 対策は、`zizmor` の判定項目と、人が確認する項目に分かれる。
 
 <!-- cspell:words artipacked zizmor betterleaks -->
+<!-- cspell:words zizmorcore -->
 
 #### zizmor が判定する項目（CORE-ACTIONS-SECURITY）
 
@@ -33,9 +34,76 @@ GitHub Actions を使うリポジトリでは、すべてのワークフロー�
 版を固定した zizmor を `--offline --min-severity medium` で実行する。
 必須チェックのジョブ（`workflow-result` または `standards-check`）はこのジョブの成功を待ち、失敗すると必須チェックも失敗する。
 
-このジョブは、dev-standards が生成する `dev-standards.yml` と `dev-standards-version-lag.yml` だけを検査する。
-利用先が書いたワークフローは対象にしない。
-既存のワークフローに指摘が残る利用先で、採用版の更新と同時に CI が失敗するのを避ける。
+このジョブは `.github/workflows` 全体を検査し、medium 以上の指摘を警告として報告する。
+既存の指摘が残る利用先でも採用版を更新できるよう、全体の指摘だけでは必須チェックを失敗にしない。
+ツールの起動・検査エラーは失敗にする。
+生成する `dev-standards.yml`、`dev-standards-version-lag.yml` と `dev-standards-dependabot-alerts.yml` は別に検査し、従来どおり指摘でも失敗にする。
+
+両方の監査は zizmor と起動コマンドの標準出力・標準エラーを破棄し、結果の固定文だけを表示する。
+生の診断はソースの行を含み、同じ行にある別の値も公開ログに再掲しうる。
+ファイル名や診断のメタデータにも値が入り得るため、それらも転記しない。
+全体監査の指摘は固定の warning、起動・監査エラーは固定文と非ゼロ終了で通知する。
+生成物３本は指摘でも非ゼロ終了を維持する。詳細は信頼できるローカル環境の非公開端末で確認し、
+出力を CI・Issue・PR・artifact に貼らない。後続の secret 検査は既に出たログを消せない。
+利用先が独自の CI やタスクで監査する場合も、標準出力・標準エラーを破棄し、固定文と終了コードで通知する。
+ツール取得の失敗も同じ扱いにするため、公開ログだけでは取得・設定・監査のどこが原因かは分からない。
+ランナー固有の障害はローカルで再現できない場合もある。
+
+信頼した作業ツリーの非公開端末で、CI と同じ固定版・対象を確認するには次を実行する。
+この出力には値が含まれ得るため、公開先へ転記しない。
+
+生成物３本の必須監査:
+
+```sh
+mise exec aqua:zizmorcore/zizmor@1.32.0 -- zizmor --offline --min-severity medium .github/workflows/dev-standards.yml .github/workflows/dev-standards-version-lag.yml .github/workflows/dev-standards-dependabot-alerts.yml
+```
+
+全ワークフローの監査:
+
+```sh
+mise exec aqua:zizmorcore/zizmor@1.32.0 -- zizmor --offline --min-severity medium .github/workflows
+```
+
+dev-standards 自身や、複合アクションも含む `.github` 全体の必須監査:
+
+```sh
+mise exec aqua:zizmorcore/zizmor@1.32.0 -- zizmor --offline --min-severity medium .github
+```
+
+既存の独自監査では、必須の失敗判定を維持したまま、生の診断を破棄して固定通知に切り替える。
+この移行は利用先の CI の正本で行い、`check` の成功だけで出力保護が済んだと判断しない。
+
+#### actionlint 1.7.12 との互換性（CORE-ACTIONS-SECURITY）
+
+dev-standards 本体と生成 CI は actionlint を実行しない。
+利用先で別に実行する actionlint 1.7.12 は、GitHub が対応する `vulnerability-alerts: read` を未認識として失敗する。
+対応版への更新を確認するか、既存の `.github/actionlint.yaml` または `.github/actionlint.yml` に、
+次のファイルと診断だけに限定した互換性設定を追加する。既存の設定を保持し、同名のファイルを新規生成して上書きしない。
+
+```yaml
+paths:
+  .github/workflows/dev-standards-dependabot-alerts.yml:
+    ignore:
+      - '^unknown permission scope "vulnerability-alerts"\.'
+```
+
+`paths` が既にあればその中へ追加し、同じ対象パスが既にあれば既存の `ignore` に追記する。
+permissions 全体や全ワークフローを除外せず、別の権限の誤記・別ファイルの診断は失敗のまま維持する。
+この設定は権限を増やさない。`vulnerability-alerts: read` の固定、生成物の再生成照合と zizmor の必須監査も維持する。
+利用先の CI とローカルで同じ設定を読み、対応版で診断が消えたらこの互換性設定を外す。
+dev-standards は利用先が所有する actionlint 設定を自動変更しない。採用版の更新前に利用先で整える。
+
+設定形式は [actionlint 1.7.12 の公式文書](https://github.com/rhysd/actionlint/blob/v1.7.12/docs/config.md)を参照する。
+
+#### 検査ツールのキャッシュ（CORE-ACTIONS-SECURITY）
+
+検査ツールの配置先とキャッシュキーはプロジェクトのツールから分離する。
+キーには OS、CPU、mise、zizmor、betterleaks の版を含め、前方一致の復元は使わない。
+Actions が部分一致で復元したキャッシュは、ツールを起動する前に破棄する。
+キャッシュの保存は検査に成功した既定ブランチへの push だけとし、PR は復元だけを行う。
+タグでは復元しない。リリースや secret を扱うジョブで、このキャッシュを共有しない。
+`ci.nodePreflight` を設定した利用先では、キャッシュを禁止する既存の安全性検査を維持するため、
+検査ツールのキャッシュを生成しない。
 
 #### 人が確認する項目（CORE-ACTIONS-SECURITY）
 
@@ -48,9 +116,10 @@ zizmor の成功だけでは判断できないので、ワークフローを追�
   脆弱性の修正は待機の対象から外す。
 - zizmor の指摘を `.github/zizmor.yml` や `# zizmor: ignore[...]` で除外する場合は、除外する理由。
 - 利用先が書いたワークフローも、「zizmor が判定する項目」を満たすこと。
-  次の節の条件を満たして自動判定に移すまでは、人が照合する。
+  全体検査の警告が出たら非公開のローカル端末で詳細を確認し、指摘を修正するか、残す根拠をレビューする。
+  全体検査が必須になるまでは、警告の有無にかかわらず全差分を人が照合する。
 
-#### 検査を利用先の全ワークフローへ広げる条件（CORE-ACTIONS-SECURITY）
+#### 全ワークフローの検査を必須にする条件（CORE-ACTIONS-SECURITY）
 
 利用先は、次の条件を満たしてから、自分の CI で `.github` 全体を検査する。
 共通 CI は生成物なので、直接編集して対象を広げない。
@@ -59,7 +128,8 @@ zizmor の成功だけでは判断できないので、ワークフローを追�
   意図して残す指摘は、理由とともに除外を設定してある。
 - zizmor の版を `mise.toml` などで固定し、Renovate の待機期間を経て更新する。
 
-共通 CI の対象を `.github` 全体へ広げるのは、共通 CI を持つすべての利用先で 1 つ目の条件を確認した後にする。
+共通 CI の全体検査を必須の失敗判定へ変えるのは、共通 CI を持つすべての利用先で 1 つ目の条件を確認した後にする。
+既に全体検査を必須にしている利用先は、そのジョブを維持する。共通 CI の警告検査で置き換えると検査が弱まる。
 共通 CI を持たない利用先には `supply-chain` ジョブが届かないので、同じ検査を自分の CI で実行する。
 
 #### secret の検査（CORE-ACTIONS-SECURITY）
@@ -130,7 +200,7 @@ paths = ['''^docs/example\.md$''']
 #### check の扱い（CORE-ACTIONS-SECURITY）
 
 `check` はこの一覧を判定せず、`review_required` と報告する。
-`supply-chain` ジョブの成功は生成ワークフローと作業ツリーの secret についての判定であり、
+`supply-chain` ジョブの成功は生成ワークフローの必須検査と作業ツリーの secret についての判定であり、
 利用先のワークフロー全体がこのルールに適合することを示さない。
 
 ## CORE-BOOTSTRAP
@@ -222,7 +292,10 @@ Dependabot アラートを open のまま残さない。
 - もう使っていないリポジトリは、アラートを残したままにせずアーカイブする。
   Dependabot はアーカイブ済みのリポジトリを検査しないので、アーカイブしたリポジトリは対象外とする。
 
-有効かどうかは次のコマンドで確かめる。有効なら 204、無効なら 404 が返る。
+有効かどうかは次のコマンドで確かめる。このエンドポイントは Administration の read 権限が必要。
+その権限があり対象リポジトリへアクセスできることを先に確認する。
+その条件で有効なら 204、無効なら 404 が返る。権限不足や対象へのアクセス不可でも 404 になり得るため、
+404 だけで無効とは判断しない。`vulnerability-alerts: read` だけのワークフローではこの確認 API を使わない。
 
 ```sh
 gh api -i repos/{owner}/{repo}/vulnerability-alerts
@@ -337,9 +410,10 @@ uv の `exclude-newer` が絶対日時の場合は、待機期間が過ぎても
 例外を使わない更新でも、`CORE-DEPENDENCY-INTAKE` の手順で配布物の公開時刻と待機期間を確かめ、
 日時の更新、`uv lock`、lockfile 全体の差分と修正版の確認を行う。
 
-- medium と low は、待機期間の例外を入れない。
-  期限は早くても修正版の公開から 30 日後で、待機期間より長いので、待機期間が過ぎてから取り込む。
-- critical と high は、待機期間が過ぎるのを待つと期限を越える場合だけ、例外を入れる。
+- medium と low は、待機期間が期限に収まる場合は例外を入れず、待機期間が過ぎてから取り込む。
+  待機期間が 30 日を超える設定も、期限を延ばす理由にはしない。
+- 重大度によらず、待機期間が過ぎるのを待つと期限を越える場合だけ、該当パッケージに例外を入れる。
+  medium と low の 30 日を超える待機期間にも適用する。
 - 例外にできるのは、アドバイザリのどの脆弱な範囲にも含まれない版とする。
   `first_patched_version` の版に限らず、同じ脆弱性を直した後の版や、別の系統の修正版も含む。
   例外を入れる前に、取り込む版がこの条件を満たし、公式のリポジトリから公開された版であることを確かめる。
@@ -372,13 +446,48 @@ uv の `exclude-newer` が絶対日時の場合は、待機期間が過ぎても
 GitHub Actions では、ワークフローの `permissions` に `vulnerability-alerts: read` を書くと、
 `GITHUB_TOKEN` で Dependabot アラートを読める。`security-events` は code scanning のアラートの権限で、
 Dependabot アラートは読めない。
-期限を過ぎたアラートを定期のワークフローで検知する仕組みは、この版では生成しない。
+自律保守を有効にした利用先には、独立した
+`.github/workflows/dev-standards-dependabot-alerts.yml` を生成する。
+毎日 00:43 UTC と手動実行で open のアラートを全ページ取得し、期限を過ぎたものがあればジョブを失敗させる。
+GitHub の Actions 通知を使い、Issue は自動作成しない。期限切れがなければ何も出さず成功する。
+アラートが無効、権限不足、通信失敗、期限の判定不能は成功にせず、確認が必要なことを固定文で知らせる。
+読み取りの失敗だけでは無効と権限不足を断定せず、両方の確認を案内する。
+アラート番号と期限だけを表示し、API 応答や例外の本文、URL、パッケージ名、認証情報は表示しない。
+利用先の既存ファイルは所有権の衝突として保護する。共通指示だけの利用先には生成しない。
+既存利用先では、採用版の更新時に Renovate の生成物保護へこのワークフローのパスも追加する。
+設定の正本と例は [Renovate のルール](renovate-grouping.md)を参照する。
+actionlint 1.7.12 を使う利用先では、新しい権限の未認識により独自の検査が失敗する。
+採用版の更新前に [限定した互換性設定](actions-security.md#actionlint-1712-との互換性)を既存設定へ追加するか、対応版へ更新する。
+
+Actions 自体が無効な場合や、公開リポジトリで 60 日間活動がなく schedule が停止した場合は、この通知も動かない。
+schedule の通知先は、cron を最後に変更したアカウントになる。
+採用時にそのアカウントの通知設定と受信者を確認し、ワークフローの停止も別に確認する。
+
+チェックアウトは常に既定ブランチとし、導入日はその first-parent の全履歴から
+`.standards/rules.md` に `CORE-DEPENDABOT-ALERTS` が最初に入ったコミットの日時を使う。
+マージで導入した場合は、作業ブランチの日時ではなく取り込んだマージコミットの日時を使う。
+再適用やワークフローの追加で導入日をリセットしない。
+再オープンは、REST API の「最後に状態が変わった日時」である `updated_at` を候補に含める。
+修正版の公開日は `first_patched_version` の版だけを調べる。
+npm は公式レジストリの `time`、PyPI はその版の配布物の最初の `upload_time_iso_8601`、
+Go、Maven、NuGet、Rust、RubyGems は deps.dev の `publishedAt`（レジストリが報告した公開日時）を使う。
+検知日・導入日・再オープン日だけで期限内と分かる場合は、公開日を問い合わせず成功する。
+それらの期限を過ぎていて公開日が取得できない版・エコシステムでは、検知日を代用せず
+期限の判定不能として失敗させ、個別に確認する。未知の重大度や未来の起点も成功にしない。
+修正版がない場合は検知日・導入日・再オープン日の候補で判定する。
+
+この通知はルール違反の確定ではなく、期限を過ぎた open アラートの再確認を求める。
+major 更新の延期を Issue に記録したアラートも、理由と予定を忘れないよう通知に含める。
+Issue の存在だけで無期限に通知を抑止したり、自動で dismiss したりはしない。
+`check` と `verify` の `review_required` は維持し、個別の消化・延期の妥当性は人が確認する。
 
 #### 一次情報（CORE-DEPENDABOT-ALERTS）
 
 - [Dependabot アラートの REST API](https://docs.github.com/en/rest/dependabot/alerts)
 - [Dependabot アラートについて](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-dependabot-alerts)
 - [ワークフローの `permissions`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)
+- [PyPI の JSON API](https://docs.pypi.org/api/json/)
+- [deps.dev の公開日時](https://docs.deps.dev/api/v3/#getversion)
 - [Renovate の `vulnerabilityAlerts`](https://docs.renovatebot.com/configuration-options/#vulnerabilityalerts)
 - [Renovate の `osvVulnerabilityAlerts`](https://docs.renovatebot.com/configuration-options/#osvvulnerabilityalerts)
 
@@ -585,13 +694,15 @@ wheel を配布していない依存があると導入できなくなるため�
 
 テンプレート一覧は `https://www.toptal.com/developers/gitignore/api/list?format=json` で確認できる。
 生成 API は `https://www.toptal.com/developers/gitignore/api/<カンマ区切りのテンプレート名>` を使う。
-例えば Go と対応 OS の組み合わせは `go,linux,macos,windows` とする。
+例えば Go の共通入力の組み合わせは `go,linux,macos,windows` とする。
 API の仕様は [公式 API 文書](https://docs.gitignore.io/use/api) と
 [コマンドラインの例](https://docs.gitignore.io/use/command-line) を参照する。
 
 dev-standards の現在のプロファイルでは、言語の `go`、`python`、`node` のいずれかと
 `linux,macos,windows` を採用する。取得済みの入力は `templates/base/gitignore*.txt` に保存し、
 利用先には `.standards/vendor/gitignore/` 配下へ配置する。取得元 URL と入力の SHA-256 はロックに記録する。
+Windows は当面サポートせず動作も未検証だが、Windows 由来の一時ファイルも除外できるよう、
+既存の共通入力の `windows` は保持する。これは CLI のサポート対象の宣言とは区別する。
 
 共通入力を更新するときは、API の応答を一時ファイルで受け取り、取得の成功と内容・差分を確認してから
 対応するテンプレートへ反映する。通信失敗、空の応答、エラー内容を採用入力として保存しない。
@@ -718,6 +829,17 @@ lockfile のキーや設定の値は、認証情報つきの URL を含むこと
 CLI の版や実装を含む実行ファイルの識別子ではない。同じバンドル値だけを根拠に、異なる版の
 実行ファイルが同一だとは判断しない。
 
+自律保守の共通タスクと hooks は、起動前にキャッシュの CLI の版とバンドル値をロックと照合する。
+新しい起動口が採用版の共有実行環境へ正しく転送できる場合も利用できる。
+採用版を選べなければ古い CLI で処理せず、再配置を案内して停止する。
+新規 clone と `plan --upgrade` の適用後は `mise run standards:cache-install` で採用版を配置する。
+この操作は設定や保守台帳を変更しない。既存の `standards:install` は保持し、
+ない利用先には `standards:cache-install` を呼ぶ同名の入口も生成する。
+CLI の取得はネットワークを使う明示的な操作とし、通常のタスクや hook では自動取得しない。
+hooks には PATH から呼べる mise と trust 済みの設定が必要となる。
+hook は不足ツールの自動導入を省き、JSON をそのまま出力する。
+起動前の照合エラーは終了コード１で返し、Stop の継続を繰り返し要求しない。
+
 mise に固定した実行系を検査の基準とする。ただし、uv などが子の実行系を独自に選択する場合、
 mise の固定値だけでは実際に使用された実行系を保証しない。現在の `python-uv` の生成タスクは
 `uv sync` に Python を明示していないため、mise の Python と異なる uv 管理下の Python が
@@ -785,7 +907,8 @@ Renovate は最初に見つけた設定を使うため、保護ルールだけ�
       "matchFileNames": [
         "mise.toml",
         ".github/workflows/dev-standards.yml",
-        ".github/workflows/dev-standards-version-lag.yml"
+        ".github/workflows/dev-standards-version-lag.yml",
+        ".github/workflows/dev-standards-dependabot-alerts.yml"
       ],
       "enabled": false
     },
@@ -796,6 +919,10 @@ Renovate は最初に見つけた設定を使うため、保護ルールだけ�
   ]
 }
 ```
+
+既存利用先で Dependabot 期限通知を追加する版へ更新するときは、既存の除外を保持したまま
+`matchFileNames` に `.github/workflows/dev-standards-dependabot-alerts.yml` を追加する。
+dev-standards は利用先の Renovate 設定を自動で書き換えない。
 
 正本の `.standards/mise.project.toml` を更新したら、同じ PR で `dev-standards plan` と `apply` を実行し、
 生成物と状態を揃えてからレビューする。採用版の更新には `plan --upgrade` を使う。
@@ -878,7 +1005,9 @@ tsrs はプラットフォームごとのバイナリを npm の `optionalDepend
 Windows と macOS x64 向けのバイナリはない。
 固定した版にバイナリがないプラットフォームでは、tsrs を使わず tsc の型チェックを使う。
 
-dev-standards が生成する CI は `windows-latest` でも必須チェックを実行する。
+dev-standards は当面 macOS と Linux をサポートし、Windows の動作は確かめていない。
+生成する CI は Ubuntu（Swift companion の検証は macOS）で動作する。
+利用先が独自に Windows などのジョブを持つ場合も、その対応範囲を保持する。
 tsrs のタスクを必須チェックが呼ぶタスクに接続すると、バイナリがないランナーで必須チェックが失敗する。
 CI で tsrs を実行する場合は、バイナリがあるランナーに限定した別のジョブにし、必須チェックの条件に加えない。
 必須チェックの対象 OS を減らして tsrs に合わせない。
