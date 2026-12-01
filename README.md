@@ -97,7 +97,7 @@ Orca の plugin API には orchestration の inbox や worker 一覧を読むメ
 - 行やノードを開くときは、`ps` の `worktreeId` を plugin API の `workspace.open` に渡す。ターミナルのエージェントは、`ps` の `paneKey`（`<tabId>:<leafId>`）を `orca terminal list --worktree <id> --json` の `tabId` / `leafId` と突き合わせて handle を引き、`terminal.focus` に渡す。引けないときやフォーカスできないときはワークスペースを開く。
 - チケットは `linkedItems` を先に、次に `linkedPR`（ブランチの PR）を見て、同じものは 1 つにまとめる。URL が両方にあれば URL だけで見分けるので、別のリポジトリの同じ番号の PR は両方出る。片方に URL が無いときは provider・リポジトリ・表示名で見分ける。`linkedIssue` などの古い単一スロットは、`linkedItems` に同じものが無いときだけ使う（URL が無いので押せない）。ブラウザに渡すのは `http(s)` の URL だけ。
 - `orca` は PATH から探し、見つからなければ macOS の `/Applications/Orca.app/Contents/Resources/bin/orca` を使う。設定の「orca CLI のパス」で変えられる。
-- Windows では Orca に同梱の `resources/bin/orca.exe`（`Orca.exe` の隣）を使い、無ければ PATH の `orca.exe` を探す。`orca` のまま呼ぶと、worker の PATH にある Orca 本体の `Orca.exe` に当たり、Node として動いて引数をスクリプトのパスと読んで失敗するため。`orca.cmd` は shell 無しでは起動できないので、設定で指定されても隣の `orca.exe` を使う。
+- Windows では Orca に同梱の `resources/bin/orca.exe`（`Orca.exe` の隣）を使い、無ければ PATH の `orca.exe` を探す。`orca` のまま呼ぶと、worker の PATH にある Orca 本体の `Orca.exe` に当たり、Node として動いて引数をスクリプトのパスと読んで失敗するため。`orca.cmd` は shell 無しでは起動できないので、設定で指定されたときは隣に `orca.exe` があればそれを使う。隣に無いときは、設定には `orca.exe` のパスを書く。
 
 ### 取れないもの・できないこと
 
