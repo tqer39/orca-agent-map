@@ -2,6 +2,8 @@
 // プラグインの worker。Orca の plugin API には orchestration の inbox や worker 一覧を読む
 // メソッドが無いので、Node から orca CLI を呼んで JSON を読む。
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { win32 } from "node:path";
 import type { OrcaWorkerApi } from "orca/worker";
 import { demoSources } from "./demo";
 import {
@@ -49,8 +51,72 @@ function execJson(file: string, args: string[]): Promise<unknown> {
   });
 }
 
-export function cliRunner(configuredPath: string): RunCli {
-  let file = configuredPath || "orca";
+/** resolveOrcaPath が見る実行環境。テストでは偽物を渡す。 */
+export interface OrcaPathEnv {
+  platform: NodeJS.Platform;
+  /** 環境変数 PATH の値。 */
+  path: string | undefined;
+  /** worker を動かしている実行ファイル（Windows の Orca なら Orca.exe）。 */
+  execPath: string;
+  exists: (file: string) => boolean;
+}
+
+const processEnv = (): OrcaPathEnv => ({
+  platform: process.platform,
+  path: process.env.PATH ?? process.env.Path,
+  execPath: process.execPath,
+  exists: existsSync,
+});
+
+/** Orca.exe の隣にある、同梱の orca CLI（Windows）。 */
+const bundledWinOrca = (appDir: string) =>
+  win32.join(appDir, "resources", "bin", "orca.exe");
+
+/**
+ * 呼び出す orca CLI の実行ファイルを決める。
+ *
+ * Windows では "orca" のまま execFile に渡さない。worker の PATH には Orca 本体のフォルダが
+ * 入ることがあり、名前の大文字小文字を区別しないので "orca" が Orca.exe（Electron）に当たる。
+ * worker から受け継いだ ELECTRON_RUN_AS_NODE で Orca.exe は Node として動き、
+ * `orchestration` などの引数をスクリプトのパスとして読んで MODULE_NOT_FOUND で落ちる。
+ * また orca.cmd は shell 無しの execFile では起動できない。
+ */
+export function resolveOrcaPath(
+  configuredPath: string,
+  env: OrcaPathEnv = processEnv(),
+): string {
+  if (env.platform !== "win32") return configuredPath || "orca";
+
+  if (configuredPath) {
+    // orca.cmd を指定されても、隣の orca.exe を直接呼ぶ。
+    if (/\.(cmd|bat)$/i.test(configuredPath)) {
+      const exe = configuredPath.replace(/\.(cmd|bat)$/i, ".exe");
+      if (env.exists(exe)) return exe;
+    }
+    return configuredPath;
+  }
+
+  const bundled = bundledWinOrca(win32.dirname(env.execPath));
+  if (env.exists(bundled)) return bundled;
+
+  for (const raw of (env.path ?? "").split(";")) {
+    const dir = raw.trim().replace(/^"(.*)"$/, "$1");
+    if (!dir) continue;
+    const candidate = win32.join(dir, "orca.exe");
+    if (!env.exists(candidate)) continue;
+    // Orca 本体のフォルダなら、Orca.exe ではなく同梱の CLI を使う。
+    const inApp = bundledWinOrca(dir);
+    if (env.exists(inApp)) return inApp;
+    return candidate;
+  }
+  return "orca.exe";
+}
+
+export function cliRunner(
+  configuredPath: string,
+  env: OrcaPathEnv = processEnv(),
+): RunCli {
+  let file = resolveOrcaPath(configuredPath, env);
   return async (args) => {
     // 並列の呼び出しが途中で file を替えても、失敗した呼び出しが使った実行ファイルで判断する。
     const used = file;
@@ -62,7 +128,7 @@ export function cliRunner(configuredPath: string): RunCli {
       if (
         !missing ||
         configuredPath ||
-        process.platform !== "darwin" ||
+        env.platform !== "darwin" ||
         used === MAC_ORCA
       )
         throw error;
