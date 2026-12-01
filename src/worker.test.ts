@@ -8,8 +8,10 @@ import {
   createLoader,
   needsYouItems,
   openTarget,
+  type OrcaPathEnv,
   parseTarget,
   type RunCli,
+  resolveOrcaPath,
   workersReader,
 } from "./worker";
 
@@ -494,4 +496,59 @@ test("端末を引くあいだに中断されたら、CLI が成功しても失�
     await assert.rejects(result, /中断/);
     assert.deepEqual(calls, []);
   }
+});
+
+/** Windows の実行環境の偽物。files にあるパスだけが存在する（大文字小文字は区別しない）。 */
+function winEnv(
+  path: string,
+  files: string[],
+  execPath = "C:\\node\\node.exe",
+): OrcaPathEnv {
+  const set = new Set(files.map((f) => f.toLowerCase()));
+  return {
+    platform: "win32",
+    path,
+    execPath,
+    exists: (file) => set.has(file.toLowerCase()),
+  };
+}
+
+const APP = "C:\\Programs\\orca";
+const APP_EXE = `${APP}\\Orca.exe`;
+const CLI = `${APP}\\resources\\bin\\orca.exe`;
+
+test("Windows では Orca.exe の隣にある同梱の orca.exe を使う", () => {
+  assert.equal(resolveOrcaPath("", winEnv("", [APP_EXE, CLI], APP_EXE)), CLI);
+});
+
+test("Windows で PATH の先に Orca 本体のフォルダがあっても Orca.exe を呼ばない", () => {
+  const env = winEnv(`${APP};${APP}\\resources\\bin`, [APP_EXE, CLI]);
+  assert.equal(resolveOrcaPath("", env), CLI);
+});
+
+test("Windows では PATH から orca.exe を探す（orca.cmd は使わない）", () => {
+  const dir = "D:\\tools\\orca";
+  const env = winEnv(`C:\\Windows;"${dir}"`, [
+    `${dir}\\orca.cmd`,
+    `${dir}\\orca.exe`,
+  ]);
+  assert.equal(resolveOrcaPath("", env), `${dir}\\orca.exe`);
+});
+
+test("Windows で設定に orca.cmd を指定されたら隣の orca.exe を使う", () => {
+  const env = winEnv("", [CLI]);
+  assert.equal(resolveOrcaPath(CLI.replace(/exe$/, "cmd"), env), CLI);
+  assert.equal(resolveOrcaPath("E:\\orca.cmd", env), "E:\\orca.cmd");
+});
+
+test("Windows 以外では設定か PATH の orca をそのまま使う", () => {
+  const env: OrcaPathEnv = {
+    platform: "darwin",
+    path: "/usr/bin",
+    execPath: "/Applications/Orca.app/Contents/MacOS/Orca",
+    exists: () => true,
+  };
+  assert.equal(resolveOrcaPath("", env), "orca");
+  assert.equal(resolveOrcaPath("/opt/orca", env), "/opt/orca");
+  assert.equal(resolveOrcaPath("", { ...env, platform: "linux" }), "orca");
 });

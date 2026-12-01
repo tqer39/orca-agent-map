@@ -41,7 +41,7 @@
       {
         "key": "orcaPath",
         "title": "orca CLI のパス",
-        "description": "空なら PATH の orca、見つからなければ macOS の標準の場所を使う。",
+        "description": "空なら PATH の orca、見つからなければ macOS の標準の場所を使う。Windows では Orca に同梱の orca.exe を使う。",
         "type": "string",
         "default": ""
       },
