@@ -11,7 +11,7 @@ run = "pnpm install --frozen-lockfile --ignore-scripts"
 
 [tasks."standards:install"]
 description = "ロックに記録した版の dev-standards CLI をビルドし .standards/cache に配置する"
-tools = { go = "1.27.4" }
+tools = { go = "1.27.5" }
 run = """{% set lock = read_json(path='.standards/lock.json') %}{% if lock.version is matching(pat="^[0-9]+[.][0-9]+[.][0-9]+$") %}go run github.com/tqer39/dev-standards/cmd/dev-standards@v{{ lock.version }} sync --repo .{% else %}exit 2{% endif %}"""
 
 [tasks."repo:lint"]
